@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Robô Double Turbo — IMPORT META PAUSA Corrigido</title>
+<style>
+  :root{ --bg:#071021; --card:#0d1620; --accent:#00d1b2; --muted:#9fb0bf; --text:#e6eef6; --danger:#ff6b6b; --good:#7ef6c0; }
+  html,body{height:100%; margin:0; font-family:Inter,system-ui,Arial; background:linear-gradient(180deg,#041021,#071426); color:var(--text);} 
+  .wrap{max-width:960px; margin:12px auto; padding:12px;} h1{color:var(--accent); margin:6px 0 10px; font-size:20px; text-align:center}
+  textarea{width:100%; min-height:110px; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,0.04); background:#08101a; color:var(--text); font-size:15px; resize:vertical}
+  .card{background:linear-gradient(180deg,#07121a,#061018); padding:12px; border-radius:12px; margin-top:12px; border:1px solid rgba(255,255,255,0.03)}
+  .row{display:flex; gap:8px; flex-wrap:wrap; align-items:center} button{background:var(--accent); border:none; color:#001; padding:8px 12px; border-radius:8px; cursor:pointer; font-weight:700}
+  select,input{padding:8px; border-radius:8px; border:1px solid #14313a; background:#06131a; color:var(--text)} .muted{color:var(--muted); font-size:13px}
+  table{width:100%; border-collapse:collapse; margin-top:8px} td,th{padding:8px; border-bottom:1px dashed rgba(255,255,255,0.03); font-size:13px} pre{background:#041018; padding:8px; border-radius:8px; overflow:auto; font-size:13px}
+  .signal{font-weight:900; color:var(--good); font-size:16px} .warn{color:var(--danger); font-weight:700} .small{font-size:12px; color:var(--muted)} .flex{display:flex; justify-content:space-between; align-items:center; gap:8px}
+  .signals-box { background: linear-gradient(180deg,#06131b,#041017); border-radius:10px; padding:10px; border:1px solid rgba(255,255,255,0.03); }
+  .signal-line { padding:8px 6px; border-bottom:1px dashed rgba(255,255,255,0.03); font-weight:700; }
+  .signal-line:last-child { border-bottom:none; }
+  .signal-line.global { color:var(--good); font-size:15px; }
+  .status-area {margin-top:8px; font-size:13px; color:var(--muted);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 Robô Double Turbo — IMPORT META PAUSA Corrigido</h1>
+
+  <div class="card">
+    <div class="muted">Cole o histórico usando <strong>P</strong> (Preto), <strong>V</strong> (Verde), <strong>W</strong> (Branco).</div>
+    <textarea id="hist" placeholder="Ex: P V P W P P V W ..."></textarea>
+
+    <div class="row" style="margin-top:10px">
+      <button id="analyze">Rodar análise</button>
+      <select id="strategy">
+        <option value="conservative">Conservadora</option>
+        <option value="moderate" selected>Moderada</option>
+        <option value="aggressive">Agressiva</option>
+      </select>
+      <label class="small">Bootstrap iters: <input id="bootIters" type="number" value="400" style="width:90px"></label>
+      <label class="small">Max sufixo: <input id="maxSuf" type="number" value="8" style="width:72px"></label>
+    </div>
+  </div>
+
+  <div class="card" id="results" style="display:block; margin-top:12px">
+    <div class="flex">
+      <div>
+        <h3>📊 Métricas</h3>
+        <table>
+          <tr><td>Tamanho do histórico</td><td id="len"></td></tr>
+          <tr><td>Contagens</td><td id="cnts"></td></tr>
+          <tr><td>Probabilidades relativas (Laplace)</td><td id="probs"></td></tr>
+          <tr><td>Entropia (bits)</td><td id="ent"></td></tr>
+          <tr><td>Último símbolo</td><td id="last"></td></tr>
+        </table>
+      </div>
+      <div style="flex:1 1 340px">
+        <h3>🔁 Matriz de transições (ord1 & ord2)</h3>
+        <pre id="trans"></pre>
+      </div>
+    </div>
+
+    <div style="margin-top:10px">
+      <h3>🔮 Previsões</h3>
+      <div id="preds"></div>
+
+      <h4 style="margin-top:8px">🎯 Sinais</h4>
+      <div class="signals-box" id="signalsBox" style="margin-bottom:8px">
+        <div class="signal-line" id="ensembleSignal"><strong>Ensemble</strong>: —</div>
+        <div class="signal-line" id="neuralSignal"><strong>Neural</strong>: —</div>
+        <div class="signal-line" id="hybridSignal"><strong>Híbrido</strong>: —</div>
+        <div class="signal-line global" id="globalSignal"><strong>🌐 Global</strong>: —</div>
+        <div class="signal-line" id="metaSignal"><strong>🧠 Meta-Estrategista</strong>: —</div>
+        <div class="signal-line" id="alignSignal"><strong>Alinhamento</strong>: —</div>
+      </div>
+    </div>
+
+    <div class="status-area" id="statusArea">Status: aguardando análise...</div>
+    <div class="status-area" id="summaryArea">Resumo NN: —</div>
+  </div>
+<script>
+// ------------------- Utilitários -------------------
+function parseHist(raw){
+  if(!raw) return [];
+  let s = raw.toUpperCase().replace(/[^PVWBR\s]/g,'');
+  s = s.replace(/B/g,'P').replace(/R/g,'P');
+  s = s.replace(/\s+/g,'');
+  return s.split('');
+}
+function counts(seq){ const c={P:0,V:0,W:0}; seq.forEach(x=>{ if(c[x]!==undefined) c[x]++; }); return c; }
+function laplaceProb(cnts, alpha=1){ const t = cnts.P+cnts.V+cnts.W+3*alpha; return {P:(cnts.P+alpha)/t, V:(cnts.V+alpha)/t, W:(cnts.W+alpha)/t}; }
+function entropy(probs){ let e=0; for(const k of ['P','V','W']){ const p=probs[k]; if(p>0) e -= p*Math.log2(p); } return e; }
+
+// ------------------- Transições -------------------
+function transitions(seq){
+  const t1={P:{P:0,V:0,W:0}, V:{P:0,V:0,W:0}, W:{P:0,V:0,W:0}};
+  const t2={};
+  for(let i=0;i<seq.length-1;i++){
+    const a=seq[i], b=seq[i+1];
+    if(t1[a] && t1[a][b]!==undefined) t1[a][b]++;
+    if(i<seq.length-2){
+      const pair=seq[i]+seq[i+1];
+      if(!t2[pair]) t2[pair]={P:0,V:0,W:0};
+      const nxt=seq[i+2];
+      if(t2[pair][nxt]!==undefined) t2[pair][nxt]++;
+    }
+  }
+  return {t1,t2};
+}
+
+// ------------------- Preditores -------------------
+function markov1Predict(last,t1){
+  if(!last||!t1[last]) return {pred:null,counts:{P:0,V:0,W:0},conf:0};
+  const row=t1[last]; const total=row.P+row.V+row.W;
+  if(total===0) return {pred:null,counts:row,conf:0};
+  let best='P',bestc=row.P;
+  for(const k of ['V','W']) if(row[k]>bestc){best=k;bestc=row[k];}
+  return {pred:best,counts:row,conf:bestc/total};
+}
+function markov2Predict(last2,t2){
+  if(!last2||!t2[last2]) return {pred:null,counts:{P:0,V:0,W:0},conf:0};
+  const row=t2[last2]; const total=row.P+row.V+row.W;
+  if(total===0) return {pred:null,counts:row,conf:0};
+  let best='P',bestc=row.P;
+  for(const k of ['V','W']) if(row[k]>bestc){best=k;bestc=row[k];}
+  return {pred:best,counts:row,conf:bestc/total};
+}
+function patternPredict(seq,maxLen=8){
+  if(seq.length<2) return {pred:null,counts:{P:0,V:0,W:0},conf:0};
+  const s=seq.join(''); const maxL=Math.min(maxLen,seq.length-1);
+  for(let L=maxL;L>=1;L--){
+    const suffix=s.slice(-L); const follows={P:0,V:0,W:0};
+    for(let i=0;i<=s.length-L-1;i++){
+      if(s.slice(i,i+L)===suffix){ const next=s[i+L]; if(follows[next]!==undefined) follows[next]++; }
+    }
+    const total=follows.P+follows.V+follows.W;
+    if(total>0){ let best='P',bestc=follows.P;
+      for(const k of ['V','W']) if(follows[k]>bestc){best=k;bestc=follows[k];}
+      return {pred:best,counts:follows,conf:bestc/total};
+    }
+  }
+  return {pred:null,counts:{P:0,V:0,W:0},conf:0};
+}
+function recencyScores(seq,alpha=0.15){
+  const score={P:0,V:0,W:0}; let weight=1;
+  for(let i=seq.length-1;i>=0;i--){ const s=seq[i]; score[s]+=weight; weight*=1-alpha; }
+  const sum=score.P+score.V+score.W||1;
+  return {P:score.P/sum,V:score.V/sum,W:score.W/sum};
+}
+
+// ------------------- Combinações -------------------
+function combineEnsemble(mk1,mk2,pat,rec,global,w1=0.4,w2=0.15,wp=0.25,wr=0.2,nnScores=null){
+  const v1=mk1.counts||{P:0,V:0,W:0}; const s1=v1.P+v1.V+v1.W||1;
+  const v2=mk2.counts||{P:0,V:0,W:0}; const s2=v2.P+v2.V+v2.W||1;
+  const vp=pat.counts||{P:0,V:0,W:0}; const sp=vp.P+vp.V+vp.W||1;
+  const vr=rec||{P:0,V:0,W:0};
+  const vg=global||{P:0,V:0,W:0};
+  let scores={P:0,V:0,W:0};
+  for(const k of ['P','V','W']){
+    scores[k]+=w1*(v1[k]/s1);
+    scores[k]+=w2*(v2[k]/s2);
+    scores[k]+=wp*(vp[k]/sp);
+    scores[k]+=wr*(vr[k]);
+  }
+  if(nnScores){
+    const wn=0.12;
+    for(const k of ['P','V','W']) scores[k]=(1-wn)*scores[k]+wn*nnScores[k];
+  }
+  const S=(scores.P+scores.V+scores.W)||1;
+  for(const k of ['P','V','W']) scores[k]=+(scores[k]/S).toFixed(4);
+  let best='P',bestv=scores.P; for(const k of ['V','W']) if(scores[k]>bestv){best=k;bestv=scores[k];}
+  return {scores,best,confidence:bestv};
+}
+function hybridCombine(combined,nnScores,wHybrid=0.5){
+  if(!nnScores) return {...combined,best:combined.best,confidence:combined.confidence};
+  const s={}; for(const k of ['P','V','W']) s[k]=(1-wHybrid)*combined.scores[k]+wHybrid*nnScores[k];
+  const S=s.P+s.V+s.W||1; for(const k of ['P','V','W']) s[k]=+(s[k]/S).toFixed(4);
+  let best='P',bestv=s.P; for(const k of ['V','W']) if(s[k]>bestv){best=k;bestv=s[k];}
+  return {scores:s,best,confidence:bestv};
+}
+
+// ------------------- Contexto + Meta -------------------
+function detectContext(seq){
+  if(!seq||seq.length===0) return 'none';
+  const s=seq.join('');
+  if(s.match(/P{7,}/)) return 'surf';
+  if(s.match(/(PV|VP){4,}/)) return 'alt';
+  if(s.match(/(VW|WV)/)) return 'vb';
+  return 'none';
+}
+function computeMeta(ctx,mk1,mk2,pat,rec,combined,hybrid,nnScores){
+  if(ctx==='surf'){
+    const candidates=[
+      {type:'Markov1',best:mk1.pred,conf:mk1.conf||0},
+      {type:'Markov2',best:mk2.pred,conf:mk2.conf||0},
+      {type:'Recency',best:Object.keys(rec).reduce((a,b)=>rec[a]>rec[b]?a:b),conf:Math.max(rec.P,rec.V,rec.W)}
+    ];
+    candidates.sort((a,b)=>b.conf-a.conf);
+    return {best:candidates[0].best,confidence:candidates[0].conf,source:candidates[0].type};
+  }
+  if(ctx==='alt'){
+    if(nnScores){ const nb=Object.keys(nnScores).reduce((a,b)=>nnScores[a]>nnScores[b]?a:b);
+      return {best:nb,confidence:Math.max(nnScores.P,nnScores.V,nnScores.W),source:'Neural'};
+    }
+    return {best:combined.best,confidence:combined.confidence,source:'Ensemble'};
+  }
+  if(ctx==='vb'){
+    if(pat && pat.pred) return {best:pat.pred,confidence:pat.conf,source:'Pattern'};
+    return {best:combined.best,confidence:combined.confidence,source:'Ensemble'};
+  }
+  return {best:hybrid.best||combined.best,confidence:hybrid.confidence||combined.confidence,source:'Híbrido'};
+}
+
+// ------------------- UI de Sinais -------------------
+function updateSignalsUI({ensemble,nn,hybrid,globalConf,meta,ctx}){
+  document.getElementById('ensembleSignal').innerHTML=`<strong>Ensemble</strong>: ${ensemble.best} (${(ensemble.confidence*100).toFixed(1)}%)`;
+  document.getElementById('neuralSignal').innerHTML=`<strong>Neural</strong>: ${nn? (nn.best+' ('+(nn.confidence*100).toFixed(1)+'%)'):'—'}`;
+  document.getElementById('hybridSignal').innerHTML=`<strong>Híbrido</strong>: ${hybrid.best} (${(hybrid.confidence*100).toFixed(1)}%)`;
+  document.getElementById('globalSignal').innerHTML=`<strong>🌐 Global</strong>: ${globalConf.best} (${(globalConf.confidence*100).toFixed(1)}%)`;
+  document.getElementById('metaSignal').innerHTML=`<strong>🧠 Meta-Estrategista</strong>: ${meta.best||'—'} — Fonte: ${meta.source||'—'} — (ctx:${ctx}) — Conf:${(meta.confidence*100).toFixed(1)}%`;
+  const alignedWith=[];
+  if(meta.best===globalConf.best) alignedWith.push('Global');
+  if(meta.best===ensemble.best) alignedWith.push('Ensemble');
+  if(meta.best===hybrid.best) alignedWith.push('Híbrido');
+  if(nn && meta.best===nn.best) alignedWith.push('Neural');
+  document.getElementById('alignSignal').innerHTML=`<strong>Alinhamento</strong>: ${alignedWith.length? alignedWith.join(', '):'Nenhum'}`;
+}
+// ------------------- Função principal -------------------
+function analyzeAndPredict(){
+  const raw=document.getElementById('hist').value||'';
+  const seq=parseHist(raw);
+  if(seq.length<4){ alert('Insira pelo menos 4 símbolos.'); return; }
+
+  const cnts=counts(seq);
+  const probs=laplaceProb(cnts,1);
+  document.getElementById('len').textContent=seq.length;
+  document.getElementById('cnts').textContent=`P:${cnts.P} V:${cnts.V} W:${cnts.W}`;
+  document.getElementById('probs').textContent=`P:${(probs.P*100).toFixed(2)}% V:${(probs.V*100).toFixed(2)}% W:${(probs.W*100).toFixed(2)}%`;
+  document.getElementById('ent').textContent=entropy(probs).toFixed(3);
+  document.getElementById('last').textContent=seq[seq.length-1];
+  document.getElementById('trans').textContent=JSON.stringify(transitions(seq),null,2);
+
+  const transObj=transitions(seq);
+  const last=seq[seq.length-1];
+  const last2=seq.length>=2? seq[seq.length-2]+last:null;
+
+  const mk1=markov1Predict(last,transObj.t1);
+  const mk2=markov2Predict(last2,transObj.t2);
+  const pat=patternPredict(seq,parseInt(document.getElementById('maxSuf').value||8));
+  const rec=recencyScores(seq,0.12);
+
+  // Simulação NN (placeholder)
+  const nnScores=null; 
+  let nn=null;
+
+  const combined=combineEnsemble(mk1,mk2,pat,rec,probs,0.4,0.15,0.25,0.2,nnScores);
+  const hybrid=hybridCombine(combined,nnScores,0.5);
+  const ctx=detectContext(seq);
+  const meta=computeMeta(ctx,mk1,mk2,pat,rec,combined,hybrid,nnScores);
+
+  const globalConf={best:meta.best||combined.best,confidence:meta.confidence||combined.confidence};
+  updateSignalsUI({ensemble:combined,nn:nn,hybrid:hybrid,globalConf:globalConf,meta:meta,ctx:ctx});
+
+  document.getElementById('statusArea').textContent="Status: análise concluída.";
+  document.getElementById('summaryArea').textContent="Resumo NN: (desativado nesta versão leve)";
+}
+
+// ------------------- Eventos -------------------
+document.getElementById('analyze').addEventListener('click',analyzeAndPredict);
+
+// Run inicial
+setTimeout(()=>{ try{ analyzeAndPredict(); }catch(e){ console.error(e);} },500);
+</script>
+</body>
+</html>
